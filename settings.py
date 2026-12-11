@@ -2,6 +2,13 @@
 # This file holds YOUR choices. Change these lists any time.
 # The main script (find_jobs.py) reads them. You don't need to touch that file to change your search.
 
+# Also check the big public internship list on GitHub (SimplifyJobs).
+# It covers companies the job APIs can't, like the ones on Workday.
+USE_SIMPLIFY_LIST = True
+
+# Which internship seasons to keep from that list.
+SEASONS = ["summer 2027", "summer 2028"]
+
 # The title must have at least one of these to count as an internship.
 INTERN_WORDS = ["intern", "internship", "co-op"]
 
@@ -15,7 +22,8 @@ ROLE_WORDS = [
 # If the title has any of these, skip it. These jobs don't fit you.
 SKIP_WORDS = [
     "engineer", "engineering", "accounting", "sales", "marketing",
-    "mba", "phd", "graduate", "design",
+    "mba", "phd", "graduate", "design", "master's", "masters",
+    "research scientist", "quantitative research", "privacy", "regulatory",
 ]
 
 # If the location has any of these, skip it. You want U.S. or remote jobs.

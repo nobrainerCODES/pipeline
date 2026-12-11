@@ -8,7 +8,7 @@ import csv
 import html
 import re
 import time
-from datetime import date
+from datetime import date, datetime
 
 import requests
 
@@ -78,6 +78,35 @@ def get_ashby_jobs(slug):
     return jobs
 
 
+SIMPLIFY_URL = "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/.github/scripts/listings.json"
+
+
+def get_simplify_jobs():
+    """One big public list of internships at many companies, kept on GitHub.
+    Each job already has its company name, so we keep that too."""
+    response = requests.get(SIMPLIFY_URL, timeout=60)
+    response.raise_for_status()
+    data = response.json()
+
+    jobs = []
+    for job in data:
+        # Skip closed or hidden postings
+        if not job.get("active") or not job.get("is_visible", True):
+            continue
+        # Keep only the seasons you picked in settings.py
+        if not has_any_word(" ".join(job.get("terms", [])), settings.SEASONS):
+            continue
+        jobs.append({
+            "company": job["company_name"],
+            "role": job["title"],
+            "location": "; ".join(job.get("locations", [])),
+            "link": job["url"],
+            # This list has no full description, only a short sponsorship note.
+            "description": job.get("sponsorship", ""),
+        })
+    return jobs
+
+
 # ---------- Part 2: decide which jobs to keep ----------
 
 def has_any_word(text, words):
@@ -135,7 +164,41 @@ def save_tracker(rows):
         writer.writerows(rows)
 
 
-# ---------- Part 4: put it all together ----------
+# ---------- Part 4: add good jobs to the tracker ----------
+
+def add_new_jobs(rows, known_links, company_name, jobs):
+    """Check each job and add the good, new ones to rows.
+    Returns (how many were added, how many were skipped for work authorization)."""
+    added = 0
+    skipped = 0
+    for job in jobs:
+        if not is_good_match(job):
+            continue
+        if job["link"] in known_links:
+            continue
+
+        note = check_work_auth(job["description"])
+        if note == "SKIP":
+            skipped += 1
+            continue
+
+        rows.append({
+            # Jobs from the Simplify list carry their own company name
+            "company": job.get("company", company_name),
+            "role": job["role"],
+            "location": job["location"],
+            "link": job["link"],
+            "deadline": "",
+            "status": "Not applied",
+            "work_auth_note": note,
+            "date_found": date.today().isoformat(),
+        })
+        known_links.add(job["link"])
+        added += 1
+    return added, skipped
+
+
+# ---------- Part 5: put it all together ----------
 
 def main():
     rows = load_tracker()
@@ -145,6 +208,18 @@ def main():
     new_count = 0
     skipped_for_auth = 0
 
+    # Source 1: the big Simplify list (covers hundreds of companies at once)
+    if settings.USE_SIMPLIFY_LIST:
+        try:
+            jobs = get_simplify_jobs()
+            added, skipped = add_new_jobs(rows, known_links, "", jobs)
+            new_count += added
+            skipped_for_auth += skipped
+            print(f"Simplify list: checked {len(jobs)} jobs, {added} new matches")
+        except Exception as error:
+            print(f"Simplify list: could not get jobs ({error})")
+
+    # Source 2: each company in companies.csv
     with open(COMPANIES_FILE, newline="", encoding="utf-8-sig") as file:
         companies = list(csv.DictReader(file))
 
@@ -168,37 +243,15 @@ def main():
             print(f"{name}: could not get jobs ({error})")
             continue
 
-        matches_here = 0
-        for job in jobs:
-            if not is_good_match(job):
-                continue
-            if job["link"] in known_links:
-                continue
-
-            note = check_work_auth(job["description"])
-            if note == "SKIP":
-                skipped_for_auth += 1
-                continue
-
-            rows.append({
-                "company": name,
-                "role": job["role"],
-                "location": job["location"],
-                "link": job["link"],
-                "deadline": "",
-                "status": "Not applied",
-                "work_auth_note": note,
-                "date_found": date.today().isoformat(),
-            })
-            known_links.add(job["link"])
-            new_count += 1
-            matches_here += 1
-
-        print(f"{name}: checked {len(jobs)} jobs, {matches_here} new matches")
+        added, skipped = add_new_jobs(rows, known_links, name, jobs)
+        new_count += added
+        skipped_for_auth += skipped
+        print(f"{name}: checked {len(jobs)} jobs, {added} new matches")
         time.sleep(1)  # wait 1 second between companies to be polite to their servers
 
     save_tracker(rows)
     print()
+    print(f"Run time: {datetime.now():%Y-%m-%d %H:%M}")
     print(f"Done. Added {new_count} new jobs to {TRACKER_FILE}.")
     print(f"Skipped {skipped_for_auth} jobs that require U.S. citizenship or clearance.")
 
